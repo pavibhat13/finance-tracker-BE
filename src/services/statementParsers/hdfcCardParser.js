@@ -3,7 +3,7 @@ import { parseBankDate } from "../../utils/dateHelper.js";
 // Keep this deliberately narrow. Refunds and reversals are real credits to
 // the card and should remain available for reimbursement/refund handling.
 export const isCreditCardSettlementDescription = (description = "") =>
-  /\b(?:credit\s*card\s*payment|card\s*payment|payment\s*received|net\s*banking\s*payment|autopay\s*payment)\b/i.test(
+  /\b(?:credit\s*card\s*payment(?:\b|(?=net\b))|card\s*payment(?:\b|(?=net\b))|payment\s*received\b|net\s*banking\s*payment\b|autopay\s*payment\b)/i.test(
     description
   );
 

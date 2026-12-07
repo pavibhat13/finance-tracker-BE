@@ -88,7 +88,8 @@ test("Credit-card payments are settlements, while refunds remain normal credits"
   const [payment, refund] = parseHdfcCardRows([
     {
       "Date & Time": "16/11/2026 23:18",
-      "Transaction Description": "CREDIT CARD PAYMENT Net Banking",
+      // HDFC's export sometimes joins PAYMENT and Net with no space.
+      "Transaction Description": "CREDIT CARD PAYMENTNet Banking",
       Amount: "+ ₹ 277.16",
       "Dr/Cr": "Cr"
     },
