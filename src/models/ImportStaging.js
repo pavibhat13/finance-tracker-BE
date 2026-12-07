@@ -46,6 +46,12 @@ const importStagingSchema = new mongoose.Schema(
       enum: ["EXPENSE", "INCOME"],
       required: true
     },
+    // Credit-card bill payments are represented as an INCOME row only so the
+    // outstanding balance goes down; they must not be reported as income.
+    isCardSettlement: {
+      type: Boolean,
+      default: false
+    },
     referenceId: {
       type: String,
       default: null

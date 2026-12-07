@@ -20,7 +20,8 @@ export const getDashboardSummary = async (userId, { month, year }) => {
         userId: userObjectId,
         status: { $ne: "VOID" },
         date: { $gte: startOfMonth, $lte: endOfMonth },
-        transferGroupId: null
+        transferGroupId: null,
+        isCardSettlement: { $ne: true }
       }
     },
     {
@@ -113,7 +114,8 @@ export const getMonthlyTrends = async (userId, year) => {
         userId: userObjectId,
         status: { $ne: "VOID" },
         date: { $gte: startOfYear, $lte: endOfYear },
-        transferGroupId: null
+        transferGroupId: null,
+        isCardSettlement: { $ne: true }
       }
     },
     {

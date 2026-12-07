@@ -6,12 +6,28 @@ import Account from "../models/Account.js";
 import Category from "../models/Category.js";
 import RecurringRule from "../models/RecurringRule.js";
 import { parseStatementFile } from "./statementParsers/index.js";
+import { isCreditCardSettlementDescription } from "./statementParsers/hdfcCardParser.js";
 import { generateFingerprint } from "../utils/fingerprint.js";
 import { checkRowDuplicate, buildDuplicateDetectionContext } from "./duplicateDetectionService.js";
 import { categorizeTransaction, buildCategorizationContext } from "./categorizationService.js";
 import { logAudit } from "../utils/auditLogger.js";
 import { getAccountBalanceDelta } from "../utils/accountBalance.js";
 import { calculateNextDate } from "./recurringService.js";
+
+const getCardSettlementCategory = async (userId) =>
+  Category.findOneAndUpdate(
+    { userId, name: "Credit Card Payment", type: "INCOME" },
+    {
+      $setOnInsert: {
+        userId,
+        name: "Credit Card Payment",
+        type: "INCOME",
+        color: "#0ea5e9",
+        icon: "credit-card"
+      }
+    },
+    { upsert: true, new: true }
+  );
 
 /**
  * Uploads, parses, detects duplicates, categorizes, and stages rows
@@ -25,6 +41,9 @@ export const processStatementUpload = async ({
   password = ""
 }) => {
   // Create initial batch
+  const targetAccount = await Account.findOne({ _id: accountId, userId }).select("accountType");
+  if (!targetAccount) throw new Error("Target account not found");
+
   const batch = await ImportBatch.create({
     userId,
     accountId,
@@ -36,6 +55,16 @@ export const processStatementUpload = async ({
   try {
     const parseResult = await parseStatementFile(filePath, requestedFormat, password);
     batch.statementFormat = parseResult.format;
+
+    // A statement's parser may not know which account the user selected.
+    // Apply the same conservative payment detection for every card format.
+    if (targetAccount.accountType === "CREDIT_CARD") {
+      parseResult.rows.forEach((row) => {
+        if (row.type === "INCOME" && isCreditCardSettlementDescription(row.rawDescription || row.cleanDescription)) {
+          row.isCardSettlement = true;
+        }
+      });
+    }
 
     // Bulk pre-load duplicate detection & categorization contexts once for all rows
     const [dupContext, catContext] = await Promise.all([
@@ -55,6 +84,12 @@ export const processStatementUpload = async ({
         { upsert: true, new: true }
       );
       refundCategoryId = refundCategory._id;
+    }
+
+    let settlementCategoryId = null;
+    if (parseResult.rows.some((r) => r.isCardSettlement)) {
+      const settlementCategory = await getCardSettlementCategory(userId);
+      settlementCategoryId = settlementCategory._id;
     }
 
     const stagedDocs = [];
@@ -104,6 +139,9 @@ export const processStatementUpload = async ({
       ) {
         catResult = { ...catResult, categoryId: refundCategoryId };
       }
+      if (row.isCardSettlement && settlementCategoryId) {
+        catResult = { ...catResult, categoryId: settlementCategoryId };
+      }
 
       stagedDocs.push({
         batchId: batch._id,
@@ -115,6 +153,7 @@ export const processStatementUpload = async ({
         cleanDescription: row.cleanDescription,
         amount: row.amount,
         type: row.type,
+        isCardSettlement: Boolean(row.isCardSettlement),
         referenceId: row.referenceId,
         balanceAfter: row.balanceAfter,
         merchantId: catResult.merchantId,
@@ -160,6 +199,29 @@ export const processStatementUpload = async ({
  * Get staged rows with populate
  */
 export const getStagedRows = async (batchId, userId) => {
+  // Existing review batches created before this flag was introduced should
+  // immediately get the same safe treatment when the user opens them again.
+  const batch = await ImportBatch.findOne({ _id: batchId, userId }).populate("accountId", "accountType");
+  if (batch?.accountId?.accountType === "CREDIT_CARD") {
+    const candidates = await ImportStaging.find({
+      batchId,
+      userId,
+      type: "INCOME",
+      isCardSettlement: { $ne: true }
+    }).select("_id cleanDescription categoryId isManuallyCategorized");
+    const settlementRows = candidates.filter((row) => isCreditCardSettlementDescription(row.cleanDescription));
+
+    if (settlementRows.length > 0) {
+      const settlementCategory = await getCardSettlementCategory(userId);
+      const ids = settlementRows.map((row) => row._id);
+      await ImportStaging.updateMany({ _id: { $in: ids } }, { $set: { isCardSettlement: true } });
+      await ImportStaging.updateMany(
+        { _id: { $in: ids }, categoryId: null, isManuallyCategorized: { $ne: true } },
+        { $set: { categoryId: settlementCategory._id } }
+      );
+    }
+  }
+
   return await ImportStaging.find({ batchId, userId })
     .sort({ rowNumber: 1 })
     .populate("categoryId", "name type color icon")
@@ -325,6 +387,7 @@ export const confirmBatchImport = async (batchId, userId) => {
       merchantId: row.merchantId,
       amount: row.amount,
       type: row.type,
+      isCardSettlement: Boolean(row.isCardSettlement),
       categoryId: row.categoryId,
       referenceId: row.referenceId,
       fingerprint: row.fingerprint,

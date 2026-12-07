@@ -1,5 +1,12 @@
 import { parseBankDate } from "../../utils/dateHelper.js";
 
+// Keep this deliberately narrow. Refunds and reversals are real credits to
+// the card and should remain available for reimbursement/refund handling.
+export const isCreditCardSettlementDescription = (description = "") =>
+  /\b(?:credit\s*card\s*payment|card\s*payment|payment\s*received|net\s*banking\s*payment|autopay\s*payment)\b/i.test(
+    description
+  );
+
 /**
  * Parser for HDFC Credit Card statements (CSV / Excel)
  * Standard columns:
@@ -103,6 +110,7 @@ export const parseHdfcCardRows = (rawRows = []) => {
       cleanDescription: cleanHdfcCardDescription(descStr),
       amount: Math.round(amount * 100) / 100,
       type,
+      isCardSettlement: type === "INCOME" && isCreditCardSettlementDescription(descStr),
       referenceId: referenceId && referenceId !== "-" ? referenceId : null,
       balanceAfter: null
     });

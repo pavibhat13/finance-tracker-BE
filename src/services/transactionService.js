@@ -122,7 +122,11 @@ export const getTransactions = async (userId, query = {}) => {
           },
           totalCredit: {
             $sum: {
-              $cond: [{ $eq: ["$type", "INCOME"] }, "$amount", 0]
+              $cond: [
+                { $and: [{ $eq: ["$type", "INCOME"] }, { $ne: ["$isCardSettlement", true] }] },
+                "$amount",
+                0
+              ]
             }
           },
           selfTransferOut: {

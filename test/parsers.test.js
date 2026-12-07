@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { parseStatementFile, parseCreditCardPdfText } from "../src/services/statementParsers/index.js";
+import { parseHdfcCardRows } from "../src/services/statementParsers/hdfcCardParser.js";
 
 const originalSampleDir = path.resolve(process.cwd(), "../sample-statements");
 const sampleDir = fs.existsSync(originalSampleDir)
@@ -81,4 +82,25 @@ test("Extract credit-card PDF rows from the supported domestic transaction layou
 
   const ocrStyleRows = parseCreditCardPdfText("24/10/2026 10:58 UPI-PORTER PG 54.00");
   assert.equal(ocrStyleRows[0].Amount, 54);
+});
+
+test("Credit-card payments are settlements, while refunds remain normal credits", () => {
+  const [payment, refund] = parseHdfcCardRows([
+    {
+      "Date & Time": "16/11/2026 23:18",
+      "Transaction Description": "CREDIT CARD PAYMENT Net Banking",
+      Amount: "+ ₹ 277.16",
+      "Dr/Cr": "Cr"
+    },
+    {
+      "Date & Time": "17/11/2026 10:00",
+      "Transaction Description": "Merchant refund",
+      Amount: "+ ₹ 54.00",
+      "Dr/Cr": "Cr"
+    }
+  ]);
+
+  assert.equal(payment.type, "INCOME");
+  assert.equal(payment.isCardSettlement, true);
+  assert.equal(refund.isCardSettlement, false);
 });

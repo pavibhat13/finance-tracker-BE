@@ -77,6 +77,13 @@ const transactionSchema = new mongoose.Schema(
       default: null,
       index: true
     },
+    // A payment made towards a credit-card bill. It lowers the card
+    // outstanding amount but is not personal income or a reimbursement.
+    isCardSettlement: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
     status: {
       type: String,
       enum: ["ACTIVE", "RECONCILED", "VOID"],
