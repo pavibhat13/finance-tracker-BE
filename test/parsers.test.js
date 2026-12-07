@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { parseStatementFile, parseCreditCardPdfText } from "../src/services/statementParsers/index.js";
 
-const sampleDir = path.resolve(process.cwd(), "../sample-statements");
+const originalSampleDir = path.resolve(process.cwd(), "../sample-statements");
+const sampleDir = fs.existsSync(originalSampleDir)
+  ? originalSampleDir
+  : path.resolve(process.cwd(), "../client/sample-statements");
 
 test("Parse HDFC Bank Statement CSV", async () => {
   const file = path.join(sampleDir, "hdfc_bank_statement.csv");
@@ -74,4 +78,7 @@ test("Extract credit-card PDF rows from the supported domestic transaction layou
   assert.equal(rows[0]["Transaction Description"], "UPI-Flipkart Payments");
   assert.equal(rows[0].Amount, 747);
   assert.equal(rows[2]["Dr/Cr"], "Cr");
+
+  const ocrStyleRows = parseCreditCardPdfText("24/10/2026 10:58 UPI-PORTER PG 54.00");
+  assert.equal(ocrStyleRows[0].Amount, 54);
 });

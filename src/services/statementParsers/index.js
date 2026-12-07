@@ -3,6 +3,7 @@ import path from "path";
 import csvParser from "csv-parser";
 import officeCrypto from "officecrypto-tool";
 import { PDFParse } from "pdf-parse";
+import { createWorker } from "tesseract.js";
 // SheetJS is a CommonJS package. In this ESM server, its API is exposed through
 // the default export rather than the module namespace.
 import XLSX from "xlsx";
@@ -93,9 +94,18 @@ export const readPdfStatementRows = async (filePath, password = "") => {
 
   try {
     const result = await parser.getText();
-    const rows = parseCreditCardPdfText(result.text || "");
+    let rows = parseCreditCardPdfText(result.text || "");
     if (rows.length === 0) {
-      throw new Error("No transaction table could be read from this PDF. Upload a text-based statement PDF rather than a scanned image.");
+      const screenshots = await parser.getScreenshot({
+        desiredWidth: 1800,
+        imageDataUrl: false,
+        imageBuffer: true
+      });
+      const ocrText = await extractPdfTextWithOcr(screenshots.pages);
+      rows = parseCreditCardPdfText(ocrText);
+    }
+    if (rows.length === 0) {
+      throw new Error("No transaction table could be read from this PDF. Check that the statement pages and transaction rows are clear.");
     }
     return rows;
   } catch (error) {
@@ -106,6 +116,22 @@ export const readPdfStatementRows = async (filePath, password = "") => {
     throw error;
   } finally {
     await parser.destroy();
+  }
+};
+
+const extractPdfTextWithOcr = async (pages) => {
+  if (!pages?.length) return "";
+
+  const worker = await createWorker("eng");
+  try {
+    const textParts = [];
+    for (const page of pages) {
+      const result = await worker.recognize(Buffer.from(page.data));
+      textParts.push(result.data.text || "");
+    }
+    return textParts.join("\n");
+  } finally {
+    await worker.terminate();
   }
 };
 
@@ -121,7 +147,7 @@ export const parseCreditCardPdfText = (text = "") => {
     const segmentEnd = starts[index + 1]?.index ?? text.length;
     const segment = text.slice(segmentStart, segmentEnd).replace(/\s+/g, " ").trim();
     const amountMatches = [
-      ...segment.matchAll(/(?:[+−-]\s*)?(?:₹|rs\.?)[\s]*[\d,]+(?:\.\d{1,2})?/gi)
+      ...segment.matchAll(/(?:[+−-]\s*)?(?:(?:₹|rs\.?)\s*)?[\d,]+\.\d{1,2}/gi)
     ];
     const amountMatch = amountMatches.at(-1);
 
