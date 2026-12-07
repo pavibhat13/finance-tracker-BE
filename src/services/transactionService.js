@@ -281,6 +281,13 @@ export const updateTransaction = async (userId, id, updates) => {
   const transaction = await Transaction.findOne({ _id: id, userId });
   if (!transaction) throw new Error("Transaction not found");
 
+  // Relationship changes are deliberately handled by the reimbursement and
+  // transfer services. An ordinary edit must never accidentally sever them.
+  delete updates.linkedTransactionId;
+  delete updates.transferGroupId;
+  delete updates.source;
+  delete updates.status;
+
   await checkMonthClosed(userId, transaction.date);
   if (updates.date) {
     await checkMonthClosed(userId, updates.date);
@@ -295,6 +302,38 @@ export const updateTransaction = async (userId, id, updates) => {
 
   const newType = updates.type || transaction.type;
   const newAmount = updates.amount !== undefined ? updates.amount : transaction.amount;
+
+  if (transaction.linkedTransactionId) {
+    if (newType !== "INCOME") {
+      throw new Error("A linked reimbursement must remain an income transaction. Unlink it before changing its type.");
+    }
+
+    const originalExpense = await Transaction.findOne({
+      _id: transaction.linkedTransactionId,
+      userId,
+      type: "EXPENSE"
+    });
+    if (!originalExpense) {
+      throw new Error("The linked original expense could not be found.");
+    }
+
+    const otherLinkedIncome = await Transaction.aggregate([
+      {
+        $match: {
+          userId: new mongoose.Types.ObjectId(userId),
+          linkedTransactionId: originalExpense._id,
+          _id: { $ne: transaction._id },
+          status: { $ne: "VOID" }
+        }
+      },
+      { $group: { _id: null, total: { $sum: "$amount" } } }
+    ]);
+    const otherLinkedTotal = otherLinkedIncome[0]?.total || 0;
+    if (otherLinkedTotal + newAmount > originalExpense.amount) {
+      throw new Error(`Total reimbursement cannot exceed the original expense of ₹${originalExpense.amount}.`);
+    }
+  }
+
   const newDelta = getAccountBalanceDelta(account.accountType, newType, newAmount);
 
   const balanceAdjustment = newDelta - oldDelta;

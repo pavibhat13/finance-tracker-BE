@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { parseStatementFile } from "../src/services/statementParsers/index.js";
+import { parseStatementFile, parseCreditCardPdfText } from "../src/services/statementParsers/index.js";
 
 const sampleDir = path.resolve(process.cwd(), "../sample-statements");
 
@@ -60,4 +60,18 @@ test("Parse HDFC Credit Card Statement CSV with Dr/Cr and Refunds", async () => 
   const refund = result.rows[4];
   assert.equal(refund.type, "INCOME");
   assert.equal(refund.amount, 450);
+});
+
+test("Extract credit-card PDF rows from the supported domestic transaction layouts", () => {
+  const rows = parseCreditCardPdfText(`
+    Domestic Transactions
+    30/10/2026 09:54 UPI-Flipkart Payments ₹ 747.00
+    01/11/2026 08:16 UPI-IRCTC Rail APP ₹ 662.22
+    16/11/2026 23:18 CREDIT CARD PAYMENT Net Banking + ₹ 277.16
+  `);
+
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0]["Transaction Description"], "UPI-Flipkart Payments");
+  assert.equal(rows[0].Amount, 747);
+  assert.equal(rows[2]["Dr/Cr"], "Cr");
 });

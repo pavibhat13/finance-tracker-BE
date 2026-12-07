@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import csvParser from "csv-parser";
 import officeCrypto from "officecrypto-tool";
+import { PDFParse } from "pdf-parse";
 // SheetJS is a CommonJS package. In this ESM server, its API is exposed through
 // the default export rather than the module namespace.
 import XLSX from "xlsx";
@@ -72,9 +73,87 @@ export const readFileRows = async (filePath, password = "") => {
       .slice(headerIndex + 1)
       .filter((row) => row.some((cell) => String(cell || "").trim() !== ""))
       .map((row) => Object.fromEntries(headers.map((header, index) => [header, row[index] ?? ""])));
+  } else if (ext === ".pdf") {
+    return readPdfStatementRows(filePath, password);
   } else {
     throw new Error(`Unsupported file extension: ${ext}`);
   }
+};
+
+/**
+ * Extracts transaction rows from text-based credit-card PDFs. Both supplied
+ * card layouts use a dated Domestic Transactions table, so each date/time
+ * starts a row and the amount is the last currency value in that row.
+ */
+export const readPdfStatementRows = async (filePath, password = "") => {
+  const parser = new PDFParse({
+    data: new Uint8Array(fs.readFileSync(filePath)),
+    ...(password ? { password } : {})
+  });
+
+  try {
+    const result = await parser.getText();
+    const rows = parseCreditCardPdfText(result.text || "");
+    if (rows.length === 0) {
+      throw new Error("No transaction table could be read from this PDF. Upload a text-based statement PDF rather than a scanned image.");
+    }
+    return rows;
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (/password|encrypted|PasswordException/i.test(message)) {
+      throw new Error(password ? "Unable to unlock the PDF. Check the statement password and try again." : "This PDF is password-protected. Enter its password and upload it again.");
+    }
+    throw error;
+  } finally {
+    await parser.destroy();
+  }
+};
+
+export const parseCreditCardPdfText = (text = "") => {
+  // Example: 30/10/2026 09:54  UPI-Flipkart Payments  ₹ 747.00
+  const datePattern = /(\d{2}\/\d{2}\/\d{4})(?:\s+(\d{1,2}:\d{2}))?/g;
+  const starts = [...String(text).matchAll(datePattern)];
+  const rows = [];
+
+  for (let index = 0; index < starts.length; index++) {
+    const match = starts[index];
+    const segmentStart = match.index;
+    const segmentEnd = starts[index + 1]?.index ?? text.length;
+    const segment = text.slice(segmentStart, segmentEnd).replace(/\s+/g, " ").trim();
+    const amountMatches = [
+      ...segment.matchAll(/(?:[+−-]\s*)?(?:₹|rs\.?)[\s]*[\d,]+(?:\.\d{1,2})?/gi)
+    ];
+    const amountMatch = amountMatches.at(-1);
+
+    // Ignore dates in statement headers and any non-transaction text which
+    // does not have a rupee amount.
+    if (!amountMatch) continue;
+
+    const rawAmount = amountMatch[0];
+    const amount = Number(rawAmount.replace(/[^\d.]/g, ""));
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+
+    const dateTimeText = `${match[1]}${match[2] ? ` ${match[2]}` : ""}`;
+    const afterDate = segment.slice(match[0].length).trim();
+    const description = afterDate
+      .slice(0, Math.max(0, afterDate.lastIndexOf(rawAmount)))
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!description) continue;
+
+    const isCredit =
+      /^\s*\+/.test(rawAmount) ||
+      /\b(payment\s+received|credit\s+card\s+payment|refund|reversal|cashback|credit)\b/i.test(description);
+
+    rows.push({
+      "Date & Time": dateTimeText,
+      "Transaction Description": description,
+      Amount: amount,
+      "Dr/Cr": isCredit ? "Cr" : "Dr"
+    });
+  }
+
+  return rows;
 };
 
 const findStatementHeaderRow = (grid) => {

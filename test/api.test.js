@@ -8,7 +8,7 @@ import Merchant from "../src/models/Merchant.js";
 import Transaction from "../src/models/Transaction.js";
 import RecurringRule from "../src/models/RecurringRule.js";
 import { seedInitialUserData } from "../src/services/seedService.js";
-import { createTransaction, voidTransaction, getTransactions } from "../src/services/transactionService.js";
+import { createTransaction, voidTransaction, getTransactions, updateTransaction } from "../src/services/transactionService.js";
 import { linkRefundToPurchase } from "../src/services/refundService.js";
 import { createAccountTransfer } from "../src/services/transferService.js";
 import { closeMonth, reopenMonth } from "../src/services/monthlyCloseService.js";
@@ -119,6 +119,43 @@ test("Refund linking prevents refund exceeding original purchase", async () => {
     },
     /Total refund cannot exceed original purchase amount/,
     "Refund exceeding original purchase must be rejected"
+  );
+});
+
+test("Editing a linked income preserves its reimbursement link", async () => {
+  const user = await User.findOne({ email: "test@finance.local" });
+  const account = await Account.findOne({ userId: user._id, accountType: "BANK" });
+
+  const original = await createTransaction(user._id, {
+    date: new Date("2026-11-09"),
+    description: "Shared dinner",
+    amount: 1000,
+    type: "EXPENSE",
+    accountId: account._id
+  });
+  const repayment = await createTransaction(user._id, {
+    date: new Date("2026-11-10"),
+    description: "Dinner repayment",
+    amount: 400,
+    type: "INCOME",
+    accountId: account._id
+  });
+  await linkRefundToPurchase(user._id, {
+    refundTransactionId: repayment._id,
+    originalTransactionId: original._id
+  });
+
+  await updateTransaction(user._id, repayment._id, {
+    description: "Dinner repayment from Arun",
+    notes: "UPI received"
+  });
+
+  const edited = await Transaction.findById(repayment._id);
+  assert.equal(edited.linkedTransactionId.toString(), original._id.toString());
+
+  await assert.rejects(
+    () => updateTransaction(user._id, repayment._id, { amount: 1200 }),
+    /cannot exceed the original expense/
   );
 });
 
@@ -388,9 +425,9 @@ test("Reimbursement linking deducts from dashboard net expenses, category breakd
 
   // 4. Verify getDashboardSummary reflects net expenses
   const dashSummary = await getDashboardSummary(user._id, { month: 11, year: 2026 });
-  assert.equal(dashSummary.totalRefunds, 1000);
-  // Net expenses should be grossExpenses - 1000
-  assert.equal(dashSummary.netExpenses, dashSummary.grossExpenses - 1000);
+  assert.ok(dashSummary.totalRefunds >= 1000);
+  // Net expenses should remain gross expenses less every linked reimbursement.
+  assert.equal(dashSummary.netExpenses, dashSummary.grossExpenses - dashSummary.totalRefunds);
 
   // 5. Verify getCategoryBreakdown has net spent = 500 for Entertainment
   const catBreakdown = await getCategoryBreakdown(user._id, { month: 11, year: 2026 });
@@ -406,5 +443,3 @@ test("Reimbursement linking deducts from dashboard net expenses, category breakd
   assert.equal(entBudget.remaining, 1500);
   assert.equal(entBudget.percentage, 25);
 });
-
-

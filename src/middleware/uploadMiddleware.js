@@ -23,13 +23,13 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-  const allowedExtensions = [".csv", ".xls", ".xlsx"];
+  const allowedExtensions = [".csv", ".xls", ".xlsx", ".pdf"];
   const ext = path.extname(file.originalname).toLowerCase();
 
   if (allowedExtensions.includes(ext)) {
     cb(null, true);
   } else {
-    cb(new Error("Unsupported file type. Only CSV, XLS, and XLSX files are allowed."), false);
+    cb(new Error("Unsupported file type. Only CSV, XLS, XLSX, and PDF files are allowed."), false);
   }
 };
 
